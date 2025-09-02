@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<title>WA 800 IOT KPC Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+body { font-family: Arial, sans-serif; background: #f4f4f4; padding: 20px; }
+h1 { text-align:center; margin-bottom:10px; }
+#engine-hours { text-align:center; font-size:18px; margin-bottom:5px; }
+#last-update { text-align:center; font-size:14px; color:#555; margin-bottom:20px; }
+.container { display:flex; flex-wrap:wrap; gap:15px; }
+.column { flex:1 1 300px; display:flex; flex-direction:column; gap:10px; }
+.sensor-card { background:#fff; border-radius:8px; padding:8px; box-shadow:0 2px 5px rgba(0,0,0,0.2); }
+.sensor-title { font-weight:bold; margin-bottom:5px; font-size:14px; }
+.chart-canvas { width: 100%; height: 80px; }
+.value-report, .realtime-values { display:flex; flex-direction:column; gap:6px; }
+.value-item { background:#fff; border-radius:8px; padding:6px; font-size:14px; box-shadow:0 1px 3px rgba(0,0,0,0.2); }
+.lamp { display:inline-block; width:12px; height:12px; border-radius:50%; margin-right:5px; vertical-align:middle; }
+.lamp-label { margin-right:10px; font-size:12px; vertical-align:middle; }
+.logo-container { text-align:center; margin-top:10px; }
+.logo-container img { width:100%; max-width:300px; height:auto; margin-bottom:5px; }
+@media(max-width:768px){ .container { flex-direction:column; } }
+</style>
+</head>
+<body>
+
+<h1>WA 800 IOT KPC Dashboard</h1>
+<div id="engine-hours">HM/Day: <span id="engine-hours-value">--</span></div>
+<div id="last-update">Last Update: <span id="last-update-value">--</span></div>
+
+<div class="container">
+  <div class="column">
+    <h2>Realtime Sensor Values</h2>
+    <div id="realtime-values" class="realtime-values"></div>
+
+    <h2>Value Report</h2>
+    <div id="value-report" class="value-report"></div>
+
+    <h2>Engine Load</h2>
+    <div class="sensor-card">
+      <canvas id="engine-load-chart" class="chart-canvas"></canvas>
+    </div>
+
+    <h2>Lamp Indicators</h2>
+    <div id="lamp-indicators"></div>
+
+    <div class="logo-container">
+      <img src="https://cakapinterview.com/wp-content/uploads/2021/01/ck-PT-United-Tractors-Tbk.jpg" alt="United Tractors Logo">
+      <img src="https://ppdb.yppsb.id/info/wp-content/uploads/2021/12/Logo-KPC.png" alt="KPC Logo">
+    </div>
+  </div>
+
+  <div class="column" id="realtime-sensors"></div>
+</div>
+
+<script>
+const apiURL = "https://fx7btneuvf.execute-api.us-east-2.amazonaws.com/wa800iot";
+const chartDataLength = 30;
+let lastUpdate = null;
+
+// Sensor utama realtime
+const sensors = [
+  {id:"AM..4:34-1", name:"Engine Oil Pressure", decimal:1, factor:10, unit:"Kg/cm", threshold:0.7},
+  {id:"AM..4:11-1", name:"Blow By Pressure", decimal:2, factor:100, unit:"Kpa", threshold:3},
+  {id:"AM..4:20-1", name:"Boost Pressure", decimal:0, factor:1, unit:"Kpa"},
+  {id:"AM..4:18-1", name:"Coolant Temperature", decimal:1, factor:10, unit:"°C", threshold:95},
+  {id:"AM..4:22-1", name:"Engine Oil Temperature", decimal:1, factor:10, unit:"°C", threshold:95},
+  {id:"AM..4:32-1", name:"Radiator Upper Temp", decimal:1, factor:10, unit:"°C"},
+  {id:"AM..4:33-1", name:"Radiator Lower Temp", decimal:1, factor:10, unit:"°C"},
+  {id:"AM..4:35-1", name:"Delta Radiator Temp", decimal:1, factor:10, unit:"°C", threshold:6}
+];
+
+// Value report
+const valueReportSensors = [
+  {id:"AM..4:62-1", label:"HM/Day", decimal:0, factor:1}, // Engine Hours
+  {id:"AM..4:58-1", label:"Minimum Engine Oil Pressure", decimal:1, factor:10},
+  {id:"AM..4:6-1", label:"Average Engine Oil Pressure", decimal:1, factor:10},
+  {id:"AM..4:7-1", label:"Maximum Engine Oil Pressure", decimal:1, factor:10},
+  {id:"AM..4:9-1", label:"Count Engine Oil Pressure Problem", decimal:0, factor:1},
+  {id:"AM..4:57-1", label:"Total Time Engine Oil Pressure Problem (sec)", decimal:0, factor:1},
+  {id:"AM..4:12-1", label:"Average Blowby Pressure", decimal:2, factor:100},
+  {id:"AM..4:13-1", label:"Maximum Blowby Pressure", decimal:2, factor:100},
+  {id:"AM..4:15-1", label:"Count Blowby Problem", decimal:0, factor:1},
+  {id:"AM..4:54-1", label:"Total Time Blowby Problem (sec)", decimal:0, factor:1},
+  {id:"AM..4:1-1", label:"Average Boost Pressure", decimal:0, factor:1},
+  {id:"AM..4:2-1", label:"Maximum Boost Pressure", decimal:0, factor:1},
+  {id:"AM..4:19-1", label:"Average Coolant Temp", decimal:1, factor:10},
+  {id:"AM..4:21-1", label:"Maximum Coolant Temp", decimal:1, factor:10},
+  {id:"AM..4:23-1", label:"Count Coolant Overheat", decimal:0, factor:1},
+  {id:"AM..4:50-1", label:"Total Time Coolant Overheat (sec)", decimal:0, factor:1},
+  {id:"AM..4:27-1", label:"Average Engine Oil Temp", decimal:1, factor:10},
+  {id:"AM..4:28-1", label:"Maximum Engine Oil Temp", decimal:1, factor:10},
+  {id:"AM..4:29-1", label:"Count Engine Oil Overheat", decimal:0, factor:1},
+  {id:"AM..4:47-1", label:"Total Time Engine Oil Overheat (sec)", decimal:0, factor:1},
+  {id:"AM..4:37-1", label:"Average Delta Radiator Temp", decimal:1, factor:10},
+  {id:"AM..4:38-1", label:"Maximum Delta Radiator Temp", decimal:1, factor:10},
+  {id:"AM..4:39-1", label:"Count Delta Radiator Over Temp", decimal:0, factor:1},
+  {id:"AM..4:44-1", label:"Total Time Delta Radiator Over Temp (sec)", decimal:0, factor:1},
+  {id:"AM..4:60-1", label:"Count Engine Oil Level Drop", decimal:0, factor:1},
+  {id:"AM..4:4-1", label:"Total Time Engine Oil Level Drop (sec)", decimal:0, factor:1},
+  {id:"AM..4:59-1", label:"Count Coolant Level Drop", decimal:0, factor:1},
+  {id:"AM..4:3-1", label:"Total Time Coolant Level Drop (sec)", decimal:0, factor:1}
+];
+
+// Lamp indicators
+const lamps = [
+  {id:"M..1:1-1", label:"Engine Oil Pressure Drop"},
+  {id:"M..1:2-1", label:"High Blowby Pressure"},
+  {id:"M..1:3-1", label:"Coolant Overheat"},
+  {id:"M..1:4-1", label:"Engine Oil Overheat"},
+  {id:"M..1:5-1", label:"Delta Rad Temp Over"},
+  {id:"M..1:6-1", label:"Coolant Low Level"},
+  {id:"M..1:7-1", label:"Engine Oil Low Level"}
+];
+
+const charts = {};
+const realtimeContainer = document.getElementById("realtime-sensors");
+
+// Buat chart tiap sensor
+sensors.forEach(s=>{
+  const card = document.createElement("div");
+  card.className="sensor-card";
+  const title = document.createElement("div");
+  title.className="sensor-title";
+  title.innerText = s.name;
+  card.appendChild(title);
+
+  const canvas = document.createElement("canvas");
+  canvas.id = s.id+"_chart";
+  canvas.className="chart-canvas";
+  card.appendChild(canvas);
+  realtimeContainer.appendChild(card);
+
+  charts[s.id] = new Chart(canvas.getContext("2d"), {
+    type:'line',
+    data:{ labels:Array(chartDataLength).fill(''), datasets:[
+      { label: s.name, data: Array(chartDataLength).fill(0), borderColor:'green', fill:false, tension:0.3, pointRadius:0, borderWidth:1.5 },
+      ...(s.threshold!==undefined ? [{ label:'Threshold', data:Array(chartDataLength).fill(s.threshold), borderColor:'red', borderDash:[], fill:false, pointRadius:0, borderWidth:1.5 }] : [])
+    ]},
+    options:{ responsive:true, animation:false, scales:{ x:{ display:false }, y:{ beginAtZero:true } }, plugins:{ legend:{ display:false } } }
+  });
+});
+
+// Realtime value panel
+const realtimeValuesContainer = document.getElementById("realtime-values");
+sensors.forEach(s=>{
+  const div = document.createElement("div");
+  div.className="value-item";
+  div.id = s.id+"_value_panel";
+  div.innerHTML = `<b>${s.name}</b>: <span>--</span> ${s.unit}`;
+  realtimeValuesContainer.appendChild(div);
+});
+
+// Value report
+const valueReportContainer = document.getElementById("value-report");
+valueReportSensors.forEach(s=>{
+  const item = document.createElement("div");
+  item.className="value-item";
+  item.id = s.id+"_report";
+  item.innerHTML = `<b>${s.label}</b>: <span>--</span>`;
+  valueReportContainer.appendChild(item);
+});
+
+// Lamp indicators
+const lampContainer = document.getElementById("lamp-indicators");
+lamps.forEach(l=>{
+  const span = document.createElement("span");
+  span.className="lamp";
+  span.id = l.id+"_lamp";
+  span.style.background="green";
+  const label = document.createElement("span");
+  label.className="lamp-label";
+  label.innerText = l.label;
+  lampContainer.appendChild(span);
+  lampContainer.appendChild(label);
+});
+
+// Engine Load chart
+const engineLoadChartCtx = document.getElementById("engine-load-chart").getContext("2d");
+const engineLoadChart = new Chart(engineLoadChartCtx,{
+  type:'bar',
+  data:{ labels:['Low','Medium','High'], datasets:[{ label:'Engine Load (min)', data:[0,0,0], backgroundColor:['rgba(0,200,102,0.7)','rgba(255,204,0,0.7)','rgba(255,0,0,0.7)'] }]},
+  options:{ indexAxis:'y', scales:{x:{beginAtZero:true}}, responsive:true, animation:false, plugins:{legend:{display:false}} }
+});
+
+// Update dashboard
+async function updateDashboard(){
+  try{
+    const res = await fetch(apiURL);
+    const data = await res.json();
+    lastUpdate = new Date();
+
+    document.getElementById("engine-hours-value").innerText = data["AM..4:62-1"]!==undefined ? data["AM..4:62-1"] : "--";
+    document.getElementById("last-update-value").innerText = lastUpdate.toLocaleString();
+
+    sensors.forEach(s=>{
+      let val = data[s.id]!==undefined ? data[s.id]/s.factor : 0;
+      document.getElementById(s.id+"_value_panel").querySelector("span").innerText = val.toFixed(s.decimal);
+
+      const chart = charts[s.id];
+      chart.data.datasets[0].data.push(val);
+      if(chart.data.datasets[0].data.length>chartDataLength) chart.data.datasets[0].data.shift();
+      if(s.threshold!==undefined) chart.data.datasets[1].data = Array(chartDataLength).fill(s.threshold);
+
+      chart.options.scales.y.max = Math.max(...chart.data.datasets[0].data.concat(s.threshold||0))*1.1;
+      chart.update('none');
+    });
+
+    valueReportSensors.forEach(s=>{
+      let val = data[s.id]!==undefined ? data[s.id]/s.factor : 0;
+      document.getElementById(s.id+"_report").querySelector("span").innerText = val.toFixed(s.decimal);
+    });
+
+    lamps.forEach(l=>{
+      const lampEl = document.getElementById(l.id+"_lamp");
+      if(lampEl) lampEl.style.background = data[l.id] ? "red":"green";
+    });
+
+    engineLoadChart.data.datasets[0].data = [data["AM..4:26-1"]||0, data["AM..4:36-1"]||0, data["AM..4:52-1"]||0];
+    engineLoadChart.update();
+
+  }catch(err){
+    console.error("Gagal fetch API", err);
+    if(lastUpdate) document.getElementById("last-update-value").innerText = lastUpdate.toLocaleString();
+  }
+}
+
+updateDashboard();
+setInterval(updateDashboard,2000);
+</script>
+</body>
+</html>
